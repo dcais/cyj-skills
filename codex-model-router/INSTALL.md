@@ -83,7 +83,7 @@ python3 install.py --codex-home "$HOME/.codex"
       "reasoning_effort": "high"
     },
     "standard": {
-      "model": "gpt-6-sol",
+      "model": "gpt-6.1-sol",
       "reasoning_effort": "high"
     },
     "deep": {

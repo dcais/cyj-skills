@@ -68,7 +68,7 @@ codex-model-router/
       "reasoning_effort": "high"
     },
     "standard": {
-      "model": "gpt-6-sol",
+      "model": "gpt-6.1-sol",
       "reasoning_effort": "high"
     },
     "deep": {
