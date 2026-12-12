@@ -72,7 +72,7 @@ codex-model-router/
       "reasoning_effort": "high"
     },
     "deep": {
-      "model": "gpt-6-astra",
+      "model": "gpt-6.3-astra",
       "reasoning_effort": "medium"
     }
   }
