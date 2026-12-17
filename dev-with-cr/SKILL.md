@@ -2,7 +2,7 @@
 name: dev-with-cr
 description: >-
   基于 Orca /orchestration 的「隔离实现 → 自动独立 CR → 可配置 CR LOOP 返工闭环」标准工程工作流。
-  支持为实现（Implementer）与代码审查（Reviewer）分别指定不同的 Agent、模型与推理强度（例如 Antigravity 与 Codex 交叉盲审），并支持显式指定 CR LOOP 轮次上限、触发返工的严重级别门槛（P0 / P0+P1 / P0+P1+P2）以及复审方式。
+  默认使用 antigravity / gemini-4-neon (high) 实现、antigravity / gemini-4-carbon (high) 独立 CR，支持为实现（Implementer）与代码审查（Reviewer）显式覆盖任意不同的 Agent、模型与推理强度（例如 Antigravity 与 Codex 交叉盲审），并支持显式指定 CR LOOP 轮次上限、触发返工的严重级别门槛（P0 / P0+P1 / P0+P1+P2）以及复审方式。
   当用户调用 /dev-with-cr，或要求“按实现加自动 CR 闭环推进任务”、“做完自动拉独立审查再汇报”时使用；
   纯问答、单文件微小直改或无需汇报的单向 handoff 不使用此技能。
 ---
@@ -19,27 +19,29 @@ description: >-
 
 实现与 CR **必须在不同对话上下文中运行**（禁止让实现 Worker 自审），且**可以自由组合不同的 `--agent`、`--model`、`--effort`**：
 
-| 角色 | 默认隔离与生命周期 | Agent / Model 选择规则 |
-| :--- | :--- | :--- |
-| **Implementer（实现）** | `--worktree new-child --name <slug> --setup skip --keep-open`（独立子 worktree，与主工作区未提交改动隔离） | 用户指定了实现 Agent/模型时按指定值传参；否则沿用当前协调者同机 Agent、不额外传 `--model`。 |
-| **Reviewer（独立 CR）** | `--worktree current`（**严格只读**审查实现 worktree，不新建多余 worktree；默认不加 `--keep-open`，结单后自动释放，用户要求围观时再加） | 优先支持**异构交叉审查**：用户指定了 CR Agent/模型时按指定值传参（如 `codex` 审 `antigravity`，或同一 Agent 下不同模型互审）；未指定时，可用 `ORCA agent installed --environment local --json` 优先选用与实现不同的本机可用 Agent（或同 Agent 新开独立盲审对话），绝不复用实现会话。 |
+| 角色 | 默认隔离与生命周期 | 默认 Agent / Model / Effort | 显式覆盖与选择规则 |
+| :--- | :--- | :--- | :--- |
+| **Implementer（实现）** | `--worktree new-child --name <slug> --setup skip --keep-open`（独立子 worktree，与主工作区未提交改动隔离） | `--agent antigravity --model gemini-4-neon --effort high`（`neon high`） | 未显式指定时使用默认 `antigravity` / `gemini-4-neon`（`high`）；用户指定了实现 Agent、模型或推理强度时按指定值覆盖传参。 |
+| **Reviewer（独立 CR）** | `--worktree current`（**严格只读**审查实现 worktree，不新建多余 worktree；默认不加 `--keep-open`，结单后自动释放，用户要求围观时再加） | `--agent antigravity --model gemini-4-carbon --effort high`（`carbon high`） | 未显式指定时使用默认 `antigravity` / `gemini-4-carbon`（`high`）执行**异模型独立盲审**；用户指定了 CR Agent、模型或推理强度时按指定值覆盖（如 `codex` 审 `antigravity`，或切换同 Agent 其他模型/强度），绝不复用实现会话。 |
 
 ### 模型参数校验与 CR LOOP 配置
 
-每次调用 `/dev-with-cr` 时，除了分别指定实现与 CR 的 Agent/模型外，还可显式指定 **CR LOOP 策略**：
+每次调用 `/dev-with-cr` 时，默认即启用 `neon high` 实现 + `carbon high` 独立 CR，并可按需显式覆盖模型配置与 **CR LOOP 策略**：
 
 | 参数 / 维度 | 默认值 | 可选配置 | 语义说明 |
 | :--- | :--- | :--- | :--- |
+| **Implementer（实现模型）** | `antigravity` / `gemini-4-neon`（`high`） | 任意本机可用 `--agent` / `--model` / `--effort` | 独立子 worktree 实现 Worker 的默认模型配置；用户显式指定时按指定值覆盖。 |
+| **Reviewer（独立 CR 模型）** | `antigravity` / `gemini-4-carbon`（`high`） | 任意本机可用 `--agent` / `--model` / `--effort` | 独立只读 CR Worker 的默认模型配置（与实现模型异构盲审）；用户显式指定时按指定值覆盖。 |
 | **`cr_loop`（返工复审最大轮数）** | `2` | `0`、`1`、`2`、`3` … `N` | 首次 CR 后允许的自动「返工 → 复审」最大轮数。`0` 表示仅做 1 次独立 CR、不自动返工，直接汇总给用户拍板；`N` 表示最多自动返工复审 `N` 轮。 |
 | **`cr_gate`（触发返工的级别门槛）** | `P0` | `P0` / `P0+P1` / `P0+P1+P2`（`all`） | 命中该级别及以上的未关闭 CR 意见时自动退回实现 Worker 返工；低于门槛的意见不阻塞出环，统一在 Stage 4 汇报给用户。 |
 | **`fresh_cr`（复审上下文模式）** | `false`（复用原 CR 对话） | `false` / `true` | `false` 通过 `send --to dispatch:<cr_dispatch>` 让原 CR 增量核验修复（省上下文、快）；`true` 每轮返工后新开独立只读 CR 对话彻底盲审。 |
 
-- 启动带显式 `--model` / `--effort` 的 Worker 前，可先运行 `ORCA agent models --environment local --agent <id> --json` 核实精确 model ID 与支持的 effort。
-- 若 `worker-start` 返回 `invalid_argument`（例如某模型暂不支持某个 effort 档位），**不得静默降级**，必须立刻把报错与可选档位回报用户确认后再启动。
+- 启动带显式 `--model` / `--effort` 的 Worker 前（含默认 `gemini-4-neon` / `gemini-4-carbon`），可先运行 `ORCA agent models --environment local --agent <id> --json` 核实精确 model ID 与支持的 effort。
+- 若 `worker-start` 返回 `invalid_argument`（例如某模型暂不支持某个 effort 档位或本机未配置默认 Agent），**不得静默降级**，必须立刻把报错与可选档位回报用户确认后再启动。
 - **常见调用示例**：
-  - 默认闭环（`cr_loop=2, cr_gate=P0`）：`/dev-with-cr 推进 TODO #X`
-  - 跨 Agent 交叉审：`/dev-with-cr 推进 TODO #X；实现用 antigravity (gemini-4-neon high)，CR 用 codex`
-  - 同 Agent 异模型审：`/dev-with-cr 推进 TODO #X；实现用 antigravity (gemini-4-neon high)，CR 用 antigravity (claude-opus-5-5 high)`
+  - 默认闭环（实现 `antigravity / gemini-4-neon high`，CR `antigravity / gemini-4-carbon high`，`cr_loop=2, cr_gate=P0`）：`/dev-with-cr 推进 TODO #X`
+  - 跨 Agent 交叉审（覆盖 CR 为 Codex）：`/dev-with-cr 推进 TODO #X；CR 用 codex`（或显式指定双方：`/dev-with-cr 推进 TODO #X；实现用 antigravity (gemini-4-neon high)，CR 用 codex`）
+  - 同 Agent 切换其他异模型审：`/dev-with-cr 推进 TODO #X；实现用 antigravity (gemini-4-neon high)，CR 用 antigravity (claude-opus-5-5 high)`
   - 指定 CR LOOP 轮次与门槛：`/dev-with-cr 推进 TODO #X；CR 用 codex，cr_loop=3，cr_gate=P0+P1`
   - 全清零严格循环（连 P2 一起自动返工）：`/dev-with-cr 推进 TODO #X；cr_loop=3，cr_gate=all`
   - 只审不自动返工：`/dev-with-cr 推进 TODO #X；cr_loop=0`
@@ -56,9 +58,9 @@ description: >-
 4. 多行 Spec 与 follow-up 消息一律先用文件工具写入 scratch 目录再通过 `--spec-file` / `--body-file` 传入（禁止 heredoc `<<` / `<<<`）。
 
 ### Stage 1：隔离实现（Implementer Worker）
-1. 在独立子 worktree 拉起实现 Worker：
+1. 在独立子 worktree 拉起实现 Worker（默认 `--agent antigravity --model gemini-4-neon --effort high`，用户显式覆盖时按指定参数替换）：
    ```text
-   ORCA orchestration worker-start --environment local --spec-file <impl_spec> --task-title "<title>" --worktree new-child --name <slug> --agent <impl_agent> [--model <m> --effort <e>] --keep-open --setup skip --json
+   ORCA orchestration worker-start --environment local --spec-file <impl_spec> --task-title "<title>" --worktree new-child --name <slug> --agent <impl_agent: 默认 antigravity> --model <impl_model: 默认 gemini-4-neon> --effort <impl_effort: 默认 high> --keep-open --setup skip --json
    ```
    > 若目标仓库新建子 worktree 时的默认基线与预期开发分支不一致（例如指向 `main` 而非目标开发分支），在 Spec 中明确提示实现 Worker 先核对基线并在必要时对齐目标分支 `HEAD`。
 2. 结束回合等待 Orca 唤醒（禁止轮询）：
@@ -66,9 +68,9 @@ description: >-
    - 收到 `worker_done`：检查 `outcome` 与离线验证证据。若未通过测试或存在未解释失败，直接通过 `send --to dispatch:<impl_dispatch>` 退回修复，**未通过基本验证不进入 CR**。
 
 ### Stage 2：自动独立只读 CR（Reviewer Worker）
-1. 实现 Worker 结单且离线验证达标后，协调者**无需等待用户手动催促**，立即构造只读 CR Spec 并启动独立 Reviewer 对话：
+1. 实现 Worker 结单且离线验证达标后，协调者**无需等待用户手动催促**，立即构造只读 CR Spec 并启动独立 Reviewer 对话（默认 `--agent antigravity --model gemini-4-carbon --effort high`，用户显式覆盖时按指定参数替换）：
    ```text
-   ORCA orchestration worker-start --environment local --spec-file <cr_spec> --task-title "CR: <title>" --worktree current --agent <cr_agent> [--model <m> --effort <e>] [--keep-open] --json
+   ORCA orchestration worker-start --environment local --spec-file <cr_spec> --task-title "CR: <title>" --worktree current --agent <cr_agent: 默认 antigravity> --model <cr_model: 默认 gemini-4-carbon> --effort <cr_effort: 默认 high> [--keep-open] --json
    ```
 2. **CR Spec 必须包含项目必查清单**（要求 Reviewer 直接读源码与 `git -C <impl_worktree> diff`，不盲信实现报告）：
    - **领域核心不变量与数据一致性**：对照目标仓库 `AGENTS.md` 或项目架构规范，核查关键状态机、幂等性、事务原子性、并发隔离与不可变历史记录等硬约束是否被破坏。
@@ -101,7 +103,7 @@ description: >-
 ### Stage 4：单次汇总交付与受控合入
 1. 一次性向用户汇报：
    - 实现改动清单、核心设计与离线验证证据（实际命令与结果）；
-   - 独立 CR 结论（标注实现与 CR 各自使用的 Agent/模型）与 P1/P2 摘要；
+   - 独立 CR 结论（标注实现与 CR 各自使用的 Agent/模型/推理强度）与 P1/P2 摘要；
    - 合入主分支的冲突/派生清单刷新注意点与部署顺序要求。
 2. **默认不越权动作**：未获用户明确确认前，不执行合入主分支、`git commit`、`git push`、修改生产环境配置/清单、重建或重启线上服务/容器、或删除子 worktree。
 3. 获得用户确认合入后，按明确文件清单合入并复测；获确认释放后，使用 `ORCA orchestration worker-release --dispatch <id>` + `ORCA worktree rm --worktree <selector> --delete-branch` 清理已合入子 worktree。
@@ -112,4 +114,4 @@ description: >-
 - **不要**让实现 Worker 自己做 CR，或在同一对话里“换个身份自审”。
 - **不要**用裸 Task DAG `--deps` 替代协调者条件门控（上游 `succeeded` 即使测试失败也会机械解锁下游）。
 - **不要**为只读 CR 额外创建新 Git worktree；直接只读审查实现 worktree 即可。
-- **不要**在未确认 `invalid_argument` 原因前私自降级用户指定的模型或 effort。
+- **不要**在未确认 `invalid_argument` 原因前私自降级默认或用户指定的模型或 effort。
